@@ -7,13 +7,31 @@ const { privateFile, privateDir, writeNew } = require('./private.cjs');
 
 const marker = '/*AI_WORKFLOW_OPTIONS*/ null';
 const template = path.join(__dirname, '..', 'templates', 'clash-verge.js');
+
+// Some SOCKS share links encode the whole user:password@host:port as one field.
+// Decode only this unambiguous shape. Keep credentials literal, including '%' and '#'.
+function decodeSocksShare(payload) {
+  const bytes = Buffer.from(payload, 'base64url');
+  const canonical = bytes.toString('base64');
+  const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+  if (normalized !== canonical && normalized !== canonical.replace(/=+$/, '')) throw new Error();
+  const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const match = /^([^:@]+):([^@]+)@(?:\[([^\]]+)\]|([^:\[\]]+)):(\d{1,5})$/.exec(decoded);
+  if (!match || (match[3] && !net.isIPv6(match[3]))) throw new Error();
+  return { type: 'socks5', username: match[1], password: match[2],
+    server: match[3] || match[4], port: Number(match[5]) };
+}
+
 function parseNode(input) {
   // Never bubble up a parser exception. URL and JSON errors can contain credentials.
   try {
     const text = input.trim();
     if (!text || text.length > 16384) throw new Error();
     let obj;
-    if (text.startsWith('{')) {
+    const share = /^socks5?:\/\/([a-z0-9+/_-]+={0,2})(?:#[^\r\n]*)?$/i.exec(text);
+    if (share) {
+      obj = decodeSocksShare(share[1]);
+    } else if (text.startsWith('{')) {
       obj = JSON.parse(text);
       const fields = ['type', 'server', 'port', 'username', 'password', 'tls', 'sni', 'name'];
       if (Object.keys(obj).some(k => !fields.includes(k))) throw new Error();

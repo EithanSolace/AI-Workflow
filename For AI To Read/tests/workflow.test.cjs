@@ -223,6 +223,30 @@ test('proxy providers, existing LAN, DNS, listener and TUN exceptions survive', 
   }
 });
 
+test('a separate guest fake-IP pool and its TUN route survive subscription refresh', () => {
+  for (const residential of [false, true]) {
+    const c = { ...cfg, use_us_static_residential_isp_proxy: residential };
+    const input = residential ? demo : {};
+    assert.equal(apply(c, { proxies: inline }, input).dns['fake-ip-range'], '198.18.0.1/16');
+    const profile = {
+      proxies: inline, dns: { 'fake-ip-range': '198.19.0.1/16' },
+      tun: { 'route-address': ['198.19.0.0/16'] },
+    };
+    const out = apply(c, profile, input);
+    assert.equal(out.dns['fake-ip-range'], profile.dns['fake-ip-range']);
+    assert.deepEqual(out.tun['route-address'], profile.tun['route-address']);
+  }
+});
+
+test('a remote fake-IP pool cannot claim Tailnet, LAN or public addresses', () => {
+  for (const pool of ['100.64.0.1/10', '10.0.0.1/8', '8.8.8.8/16', '198.18.0.1/14',
+    '198.19.256.1/16', '198.19.0.01/16', '198.19.0.1/32', true, '']) {
+    assert.throws(() => apply(cfg, { proxies: inline, dns: { 'fake-ip-range': pool } }), /fake-IP pool/);
+  }
+  const dns = { 'fake-ip-range': '198.19.128.1/17' };
+  assert.equal(apply(cfg, { proxies: inline, dns }).dns['fake-ip-range'], dns['fake-ip-range']);
+});
+
 test('off never reads a node and routes AI traffic through the subscription', () => {
   const off = { ...cfg, use_us_static_residential_isp_proxy: false, multiple_devices: false };
   const out = apply(off, { proxies: [inline[1]] }, {});
@@ -233,6 +257,10 @@ test('off never reads a node and routes AI traffic through the subscription', ()
   assert.ok(!out.rules.some(r => r.includes('US-HOME')));
   assert.equal(out.dns['nameserver-policy']['+.ts.net'], undefined);
   assert.throws(() => render(off, demo));
+  const stale = { name: 'agents-us-home', port: 7898, proxy: 'US-HOME' };
+  assert.throws(() => apply(off, { proxies: inline, listeners: [stale] }, {}), /listener still targets/);
+  const unrelated = { name: 'other', port: 7898, proxy: 'JP 01' };
+  assert.deepEqual(apply(off, { proxies: inline, listeners: [unrelated] }, {}).listeners, [unrelated]);
 });
 
 test('domestic destinations take priority over agent process fallback and unrelated QUIC stays routable', () => {
@@ -259,6 +287,9 @@ test('trusted node mode requires exactly one local node, never silently degrades
   const fromProfile = { fromProfile: true };
   const out = apply(cfg, { proxies: inline.concat(node) }, fromProfile);
   assert.equal(out.proxies.filter(p => p.name === 'US-HOME').length, 1);
+  const insecure = { ...node, tls: true, 'skip-cert-verify': true, password: 'never-echo' };
+  assert.throws(() => apply(cfg, { proxies: inline.concat(insecure) }, fromProfile),
+    e => /certificate verification/.test(e.message) && !e.message.includes(insecure.password));
   assert.throws(() => apply(cfg, { proxies: inline }, fromProfile), /trusted/);
   assert.throws(() => apply(cfg, { proxies: inline.concat(node, node) }, fromProfile), /trusted/);
   assert.throws(() => apply(cfg, { proxies: inline.concat(node) }), /trusted/);
@@ -281,6 +312,25 @@ test('private URI and JSON parsing preserves encoded data and rejects unsafe opt
   for (const raw of ['malformed', 'https://proxy.example/api?key=invalid', 'ftp://a.invalid:1',
     'socks5://proxy.example', 'socks5://user:pass%0A@proxy.example:200', '{"type":"http","server":"x","port":1,"skip-cert-verify":true}']) {
     assert.throws(() => parseNode(raw), e => !e.message.includes(raw));
+  }
+});
+
+test('SOCKS share links accept one encoded endpoint without exposing the payload', () => {
+  const share = (value, format = 'base64') => 'socks://' + Buffer.from(value).toString(format);
+  const auth = 'lab:p%23#?:你好';
+  const input = share(auth + '@192.0.2.22:1080');
+  const expected = { type: 'socks5', username: 'lab', password: 'p%23#?:你好', server: '192.0.2.22', port: 1080 };
+  assert.deepEqual(parseNode(input + '#local'), expected);
+  assert.deepEqual(parseNode(share(auth + '@192.0.2.22:1080', 'base64url')), expected);
+  assert.equal(parseNode(share(auth + '@[2001:db8::1]:1080')).server, '2001:db8::1');
+  assert.equal(apply(cfg, { proxies: inline }, { secret: input }).proxies.at(-1).password, expected.password);
+  for (const raw of [input + '=', input + '?unsafe=1', share('user:secret@proxy.test:0'),
+    share('user:secret@proxy.test:65536'), share('user:secret@bad@proxy.test:1080'),
+    share('user:secret\n@proxy.test:1080'), share('user:secret@proxy.test:1080/extra'),
+    share('user:secret@[proxy.test]:1080'), share('user:secret@bad host:1080'),
+    share('user:secret@proxy.test/path:1080'), share('missing-endpoint')]) {
+    assert.throws(() => parseNode(raw), e => /Invalid residential node/.test(e.message) &&
+      !e.message.includes(raw.slice(8)) && !e.message.includes('secret'));
   }
 });
 

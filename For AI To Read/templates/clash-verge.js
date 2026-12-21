@@ -32,6 +32,9 @@ function main(config, profileName) {
     throw new Error("A reserved AI Workflow group name is already in use.");
   }
   var namedHome = proxies.filter(function (p) { return p && p.name === home; });
+  if (!opt.residential && listeners.some(function (l) { return l && l.proxy === home; })) {
+    throw new Error("A listener still targets US-HOME. Review the local merge before disabling residential routing.");
+  }
   var airport = proxies.filter(function (p) {
     return p && p.name && p.name !== home && !info.test(p.name) && !forbidden.test(p.type) &&
       !forbidden.test(p.name) && [home, front, foreign].indexOf(p["dialer-proxy"]) < 0;
@@ -66,6 +69,9 @@ function main(config, profileName) {
     }
     if (listeners.some(function (l) { return l.name === localListener || Number(l.port) === opt.aiPort; })) {
       throw new Error("Dedicated listener name or port already in use.");
+    }
+    if (node["skip-cert-verify"]) {
+      throw new Error("Residential proxy certificate verification must remain enabled.");
     }
     var hop = Object.assign({}, node, { name: home, udp: false, "ip-version": "ipv4", "dialer-proxy": front });
     config.proxies = proxies.filter(function (p) { return p && p.name !== home; }).concat([hop]);
@@ -126,6 +132,14 @@ function main(config, profileName) {
   config.rules = rules;
 
   var oldDNS = config.dns || {};
+  // Preserve an isolated guest pool, but never let a subscription take over
+  // LAN, Tailnet or public addresses as synthetic destinations.
+  var pool = oldDNS["fake-ip-range"] == null ? "198.18.0.1/16" : oldDNS["fake-ip-range"];
+  if (typeof pool !== "string" ||
+      !/^198\.(18|19)\.(\d{1,3})\.(\d{1,3})\/(1[5-9]|2\d|30)$/.test(pool) ||
+      pool.split("/")[0].split(".").some(function (n) { return Number(n) > 255 || String(Number(n)) !== n; })) {
+    throw new Error("Check the fake-IP pool. Use an available IPv4 subnet within 198.18.0.0/15.");
+  }
   var oldPolicy = oldDNS["nameserver-policy"] || {};
   var dnsPolicy = Object.assign({}, oldPolicy, {
     "geosite:geolocation-!cn": ["https://1.1.1.1/dns-query#" + front]
@@ -142,7 +156,8 @@ function main(config, profileName) {
     exclude = mergeUnique(oldDNS["fake-ip-filter"], exclude);
   }
   config.dns = Object.assign({}, oldDNS, {
-    enable: true, ipv6: false, "enhanced-mode": "fake-ip", "fake-ip-range": "198.18.0.1/16",
+    enable: true, ipv6: false, "enhanced-mode": "fake-ip",
+    "fake-ip-range": pool,
     "fake-ip-filter": exclude, "default-nameserver": ["223.5.5.5", "119.29.29.29"],
     "proxy-server-nameserver": ["https://223.5.5.5/dns-query"],
     nameserver: ["https://223.5.5.5/dns-query", "https://doh.pub/dns-query"],
