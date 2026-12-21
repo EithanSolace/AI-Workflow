@@ -1,0 +1,26 @@
+{
+  "codex": true,
+  "claude_code": false,
+  "antigravity": false,
+  "muse_code": false,
+  "grok_build": false,
+  "opencode": false,
+  "pi": false,
+  "fx": false,
+  "kiro": false,
+  "deepseek_harness": true,
+
+  "use_us_static_residential_isp_proxy": false,
+
+  "multiple_devices": false,
+  "link_agent_environments": false,
+  "use_peer_relay": false,
+
+  "t3_background_service": true,
+
+  "clash_mixed_port": 7897,
+  "clash_ai_port": 7898,
+  "t3_port": 7800,
+  "tailscale_https_port": 443,
+  "peer_relay_port": 40000
+}

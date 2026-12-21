@@ -1,0 +1,7 @@
+{
+  "src": ["<restricted-device-tailnet-ip-or-existing-tag>"],
+  "dst": ["<relay-tailnet-ip-or-existing-tag>"],
+  "app": {
+    "tailscale.com/cap/relay": []
+  }
+}
